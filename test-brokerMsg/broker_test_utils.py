@@ -1,4 +1,4 @@
-"""Utilitaires partagés par les scénarios de coupure Kafka.
+"""Utilitaires partagés par les scénarios de coupure (Kafka ou RabbitMQ).
 
 Python 3.8+, bibliothèque standard uniquement (rien à installer).
 Les mesures Kafka passent par `docker exec` dans le conteneur du broker : elles sont
@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 # --- Configuration (surchargeable par variables d'environnement) -------------
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 COMMANDE_URL = os.getenv("COMMANDE_URL", "http://localhost:8082")
 NOTIFICATION_URL = os.getenv("NOTIFICATION_URL", "http://localhost:8084")
 KAFKA_CONTAINER = os.getenv("KAFKA_CONTAINER", "poc-kafka")
@@ -22,6 +22,9 @@ KAFKA_COMPOSE_FILE = os.getenv("KAFKA_COMPOSE_FILE", "compose.kafka.yml")
 TOPIC = os.getenv("KAFKA_TOPIC", "commandes.events")
 GROUP = os.getenv("KAFKA_GROUP", "notification-service")
 KAFKA_BIN = "/opt/kafka/bin"  # dans l'image apache/kafka
+BROKER = "kafka"  # changé par l'option --broker
+RABBIT_CONTAINER = os.getenv("RABBIT_CONTAINER", "poc-rabbitmq")
+RABBIT_QUEUE = os.getenv("RABBIT_QUEUE", "notification.commandes")
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(line_buffering=True, errors="replace")
@@ -122,15 +125,30 @@ def run(cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
 
 
-def kafka_health():
-    res = run(["docker", "inspect", "-f", "{{.State.Health.Status}}", KAFKA_CONTAINER])
+def use_broker(name):
+    global BROKER
+    BROKER = name
+
+
+def broker_health():
+    container = KAFKA_CONTAINER if BROKER == "kafka" else RABBIT_CONTAINER
+    res = run(["docker", "inspect", "-f", "{{.State.Health.Status}}", container])
     return res.stdout.strip() if res.returncode == 0 else "absent"
 
 
-def kafka_compose(action_name):
-    """`docker compose -f compose.kafka.yml stop|start kafka` depuis la racine du dépôt."""
-    return run(["docker", "compose", "-f", KAFKA_COMPOSE_FILE, action_name, "kafka"],
-               cwd=REPO_ROOT)
+def broker_compose(action_name):
+    """`docker compose -f compose.<broker>.yml stop|start <broker>` depuis la racine du dépôt."""
+    compose_file = KAFKA_COMPOSE_FILE if BROKER == "kafka" else "compose.rabbitmq.yml"
+    return run(["docker", "compose", "-f", compose_file, action_name, BROKER], cwd=REPO_ROOT)
+
+
+def rabbit_queue_depth():
+    """Messages dans la file (prêts + non acquittés). None si RabbitMQ est injoignable."""
+    res = run(["docker", "exec", RABBIT_CONTAINER, "rabbitmqctl", "list_queues", "name", "messages",
+               "--formatter", "json", "--quiet"])
+    if res.returncode != 0:
+        return None
+    return sum(q["messages"] for q in json.loads(res.stdout) if q["name"] == RABBIT_QUEUE)
 
 
 def _kafka_exec(script, *args):
@@ -153,7 +171,9 @@ def end_offsets_total():
 
 def consumer_lag():
     """Lag total du groupe de consommateurs (messages non lus). 0 si le groupe n'existe pas encore,
-    None si Kafka est injoignable."""
+    None si le broker est injoignable."""
+    if BROKER == "rabbitmq":
+        return rabbit_queue_depth()
     res = _kafka_exec("kafka-consumer-groups.sh", "--describe", "--group", GROUP)
     if res.returncode != 0:
         return None
@@ -175,8 +195,8 @@ def preflight(need_notification=True):
     """Vérifie que tout tourne avant de commencer. Renvoie True si OK."""
     step("Vérifications préalables")
     ok = True
-    health = kafka_health()
-    print(f"    Kafka ({KAFKA_CONTAINER}) : {health}")
+    health = broker_health()
+    print(f"    broker {BROKER} : {health}")
     ok &= health == "healthy"
     up = service_up(COMMANDE_URL)
     print(f"    commande-service  ({COMMANDE_URL}) : {'UP' if up else 'INJOIGNABLE'}")
@@ -187,7 +207,7 @@ def preflight(need_notification=True):
         ok &= up
     if not ok:
         print("\nPré-requis manquants : lancer l'infra (docker compose up -d) et les deux services "
-              "avec le mode kafka, puis relancer ce script.")
+              "avec le mode du broker testé, puis relancer ce script.")
     return ok
 
 

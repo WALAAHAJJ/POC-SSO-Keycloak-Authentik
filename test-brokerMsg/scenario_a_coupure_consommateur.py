@@ -13,13 +13,13 @@ Déroulé :
 
 Pendant ce temps, observe le dashboard Grafana « POC Kafka » (lag, records consommés, cibles DOWN).
 
-Usage :  python tests/resilience/scenario_a_coupure_consommateur.py [--count 10] [--interval 2]
+Usage :  python test-brokerMsg/scenario_a_coupure_consommateur.py [--count 10] [--interval 2]
 """
 import argparse
 import sys
 import time
 
-import kafka_test_utils as k
+import broker_test_utils as k
 
 
 def main():
@@ -27,18 +27,21 @@ def main():
     parser.add_argument("--count", type=int, default=10, help="nombre de commandes (défaut 10)")
     parser.add_argument("--interval", type=float, default=2.0, help="pause entre commandes en s (défaut 2)")
     parser.add_argument("--wait", type=int, default=180, help="attente max des actions manuelles en s")
+    parser.add_argument("--broker", choices=["kafka", "rabbitmq"], default="kafka")
     args = parser.parse_args()
+    k.use_broker(args.broker)
 
     report = k.Report()
     if not k.preflight(need_notification=True):
         return 2
 
     k.step("1. État initial")
-    offsets_before = k.end_offsets_total()
+    kafka = args.broker == "kafka"
+    offsets_before = k.end_offsets_total() if kafka else 0
     lag_before = k.consumer_lag()
-    print(f"    messages dans le topic : {offsets_before}   |   lag du groupe : {lag_before}")
+    print(f"    messages en attente : {lag_before}")
     if offsets_before is None or lag_before is None:
-        print("Impossible de lire Kafka (docker exec). Vérifie le nom du conteneur (KAFKA_CONTAINER).")
+        print("Impossible de lire le broker (docker exec). Vérifie le nom du conteneur.")
         return 2
 
     k.step("2. Coupure du consommateur")
@@ -53,18 +56,20 @@ def main():
     report.check(all(status == 201 for status, _ in results),
                  "toutes les commandes répondent 201 (la commande ne dépend pas du consommateur)")
 
-    k.step("4. Contenu de Kafka pendant la coupure")
-    offsets_during = k.end_offsets_total()
+    k.step("4. Contenu du broker pendant la coupure")
+    offsets_during = k.end_offsets_total() if kafka else 0
     lag_during = k.consumer_lag()
     published = (offsets_during or 0) - offsets_before
-    print(f"    messages publiés : {published}   |   lag : {lag_during}")
-    report.check(published == args.count, f"{args.count} événements publiés dans Kafka")
+    if kafka:
+        print(f"    messages publiés : {published}")
+        report.check(published == args.count, f"{args.count} événements publiés dans Kafka")
+    print(f"    messages en attente : {lag_during}")
     report.check(lag_during is not None and lag_during - lag_before == args.count,
                  f"le lag a augmenté de {args.count} (messages en attente, non perdus)")
     print("    -> Regarde Grafana maintenant : lag = {}, cible 8084 DOWN.".format(lag_during))
 
     k.step("5. Retour du consommateur")
-    k.action("RELANCE notification-service dans ton IDE (avec le mode kafka). Le script attend...")
+    k.action("RELANCE notification-service dans ton IDE (avec le même mode de broker). Le script attend...")
     if not k.wait_until(lambda: k.service_up(k.NOTIFICATION_URL), timeout=args.wait):
         print("notification-service n'a pas redémarré à temps : abandon.")
         return 2

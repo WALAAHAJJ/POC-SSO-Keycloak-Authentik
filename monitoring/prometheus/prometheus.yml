@@ -13,10 +13,22 @@ scrape_configs:
     static_configs:
       - targets: ["kafka-exporter:9308"]
 
-  # RabbitMQ : à ajouter plus tard (plugin prometheus intégré, port 15692)
-  # - job_name: rabbitmq
-  #   static_configs:
-  #     - targets: ["rabbitmq:15692"]
+  # Plugin Prometheus intégré à RabbitMQ (activé par défaut dans l'image officielle)
+  - job_name: rabbitmq
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+
+  # Détail par file (profondeur, consommateurs)
+  - job_name: rabbitmq-files
+    metrics_path: /metrics/per-object
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+
+  # --- Banc de test (broker-bench, lancé sur l'hôte) ----------------------
+  - job_name: bench
+    scrape_interval: 2s
+    static_configs:
+      - targets: ["host.docker.internal:9400"]
 
   # --- Microservices Spring (lancés sur l'hôte) ---------------------------
   # Métriques Micrometer : JVM, HTTP, et clients Kafka (producer/consumer).

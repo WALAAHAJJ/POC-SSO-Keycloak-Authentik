@@ -1,4 +1,6 @@
-# Tests de résilience Kafka
+# Tests de résilience Kafka et RabbitMQ
+
+Ajouter `--broker rabbitmq` aux commandes ci-dessous pour tester RabbitMQ (voir `../GUIDE_BENCHMARK.md`).
 
 Deux scénarios de coupure à lancer pendant que le dashboard Grafana **POC Kafka** est ouvert
 (plage *Last 5 minutes*, rafraîchissement 5 s).

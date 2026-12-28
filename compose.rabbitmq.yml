@@ -1,0 +1,31 @@
+# RabbitMQ 1 nœud. Interface : http://localhost:15672 (poc / poc)
+#
+#   docker compose -f compose.rabbitmq.yml -f compose.monitoring.yml up -d
+#
+# Pendant un benchmark, ne lancer qu'UN broker à la fois.
+services:
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    container_name: poc-rabbitmq
+    hostname: rabbitmq          # les données sont rangées par nom de nœud
+    # Mêmes limites que Kafka (compose.kafka.yml)
+    cpus: 2
+    mem_limit: 2g
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: poc
+      RABBITMQ_DEFAULT_PASS: poc
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  rabbitmq-data:

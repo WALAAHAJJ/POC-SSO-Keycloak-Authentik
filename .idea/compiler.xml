@@ -7,6 +7,7 @@
         <sourceTestOutputDir name="target/generated-test-sources/test-annotations" />
         <outputRelativeToContentRoot value="true" />
         <module name="commande-service" />
+        <module name="broker-bench" />
         <module name="collector" />
         <module name="paiement-service" />
         <module name="notification-service" />
@@ -16,6 +17,7 @@
   </component>
   <component name="JavacSettings">
     <option name="ADDITIONAL_OPTIONS_OVERRIDE">
+      <module name="broker-bench" options="-parameters" />
       <module name="catalog-service" options="-parameters" />
       <module name="collector" options="-parameters" />
       <module name="commande-service" options="-parameters" />

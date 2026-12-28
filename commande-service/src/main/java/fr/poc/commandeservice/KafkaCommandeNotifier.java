@@ -19,16 +19,21 @@ public class KafkaCommandeNotifier implements CommandeNotifier {
 
     private final KafkaTemplate<String, CommandeEvent> kafkaTemplate;
 
-    public KafkaCommandeNotifier(KafkaTemplate<String, CommandeEvent> kafkaTemplate) {
+    private final PublishMetrics metrics;
+
+    public KafkaCommandeNotifier(KafkaTemplate<String, CommandeEvent> kafkaTemplate, PublishMetrics metrics) {
         this.kafkaTemplate = kafkaTemplate;
+        this.metrics = metrics;
     }
 
     @Override
     public void commandeTraitee(CommandeEvent event) {
+        long start = System.nanoTime();
         try {
             // Envoi asynchrone : on ne bloque pas la réponse HTTP en attendant l'ack du broker
             kafkaTemplate.send(KafkaTopics.COMMANDE_EVENTS, String.valueOf(event.commandeId()), event)
                     .whenComplete((result, error) -> {
+                        metrics.record("kafka", start, error == null);
                         if (error != null) {
                             log.warn("Événement commande {} non publié : {}",
                                     event.commandeId(), error.getMessage());
@@ -40,6 +45,7 @@ public class KafkaCommandeNotifier implements CommandeNotifier {
                         }
                     });
         } catch (RuntimeException e) {
+            metrics.record("kafka", start, false);
             // Ne doit pas empêcher la commande (même règle qu'avec l'appel HTTP)
             log.warn("Événement commande {} non publié : {}", event.commandeId(), e.getMessage());
         }
